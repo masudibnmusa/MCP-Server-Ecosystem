@@ -1,6 +1,7 @@
 """Two separate connections. Reads can never write, even if query_guard is bypassed."""
 import sqlite3
 import time
+from urllib.parse import quote
 
 from servers.shared.errors import ToolExecutionError, ToolInputError
 
@@ -20,7 +21,7 @@ def read_only_connection(timeout_s: float | None = None) -> sqlite3.Connection:
     _ensure_db_exists()
     timeout_s = config.QUERY_TIMEOUT_S if timeout_s is None else timeout_s
     conn = sqlite3.connect(
-        f"file:{config.DB_PATH.as_posix()}?mode=ro", uri=True, check_same_thread=False
+        f"file:{quote(config.DB_PATH.as_posix())}?mode=ro", uri=True, check_same_thread=False
     )
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA query_only = ON")

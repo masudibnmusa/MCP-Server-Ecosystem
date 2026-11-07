@@ -12,15 +12,23 @@ from dotenv import load_dotenv
 load_dotenv()
 
 SCOPES = ["https://www.googleapis.com/auth/calendar"]
+ROOT = Path(__file__).resolve().parents[2]
 
 
-def get_credentials():
+def _path(env_name: str, default: str) -> Path:
+    p = Path(os.getenv(env_name, default))
+    return p if p.is_absolute() else ROOT / p
+
+
+def get_credentials(interactive: bool = False):
+    """Load (and refresh) saved credentials. Only runs the browser flow when interactive=True,
+    because that flow prints to stdout, which would corrupt a stdio MCP server."""
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
 
-    token_path = Path(os.getenv("GOOGLE_TOKEN_FILE", "token.json"))
-    creds_path = Path(os.getenv("GOOGLE_CREDENTIALS_FILE", "credentials.json"))
+    token_path = _path("GOOGLE_TOKEN_FILE", "token.json")
+    creds_path = _path("GOOGLE_CREDENTIALS_FILE", "credentials.json")
 
     creds = None
     if token_path.exists():
@@ -31,6 +39,11 @@ def get_credentials():
     if creds and creds.expired and creds.refresh_token:
         creds.refresh(Request())
     else:
+        if not interactive:
+            raise RuntimeError(
+                "Google Calendar is not authorized (no valid token). "
+                "Run `python -m servers.calendar_server.auth` in a terminal first."
+            )
         if not creds_path.exists():
             raise FileNotFoundError(
                 f"{creds_path} not found. Download OAuth client credentials from Google Cloud Console."
@@ -47,5 +60,5 @@ def get_credentials():
 
 
 if __name__ == "__main__":
-    get_credentials()
+    get_credentials(interactive=True)
     print("Google Calendar authorized. Token saved.")
