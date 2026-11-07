@@ -1,5 +1,6 @@
-mcp>=1.9.0
+mcp>=1.9.0,<2  # 2.x renamed FastMCP and changed client APIs
 anthropic>=0.40.0
+jsonschema>=4.0.0
 sqlglot>=25.0.0
 icalendar>=5.0.0
 pydantic>=2.0.0

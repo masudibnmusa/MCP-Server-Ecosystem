@@ -6,6 +6,7 @@ __pycache__/
 
 data/logs/*
 data/sample_db/*.sqlite
+data/sample_calendar.ics
 data/tickets.jsonl
 data/chat_outbox.jsonl
 

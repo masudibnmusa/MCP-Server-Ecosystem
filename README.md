@@ -47,25 +47,28 @@ The agent plans across servers: query the database, find free calendar slots, cr
 
 ## Architecture
 
-```
-User request
-     ↓
-planner.py          drafts a cross-server plan
-     ↓
-agent_loop.py       Claude sees filtered tools from all servers (tool_selector.py)
-     ↓
-approval_gate.py    pauses on write/destructive tools (reads server annotations)
-     ↓
-tool_router.py      namespaced tool name → owning server
-     ↓
-┌──────────────────┬──────────────────────┬─────────────────────────┐
-│ database_server  │   calendar_server    │  internal_tools_server  │
-│ (stdio)          │   (stdio)            │  (streamable HTTP)      │
-└──────────────────┴──────────────────────┴─────────────────────────┘
-     ↓
-injection_guard.py  wraps results as untrusted data
-     ↓
-Claude → final response + call_logger.py trace
+```mermaid
+flowchart TD
+    U([User request]) --> P["<b>planner.py</b><br/>drafts a cross-server plan"]
+    P --> L["<b>agent_loop.py</b><br/>Claude sees filtered tools from all servers<br/>(tool_selector.py)"]
+    L --> G{"<b>approval_gate.py</b><br/>pauses on write/destructive tools<br/>(reads server annotations)"}
+    G --> R["<b>tool_router.py</b><br/>namespaced tool name → owning server"]
+
+    subgraph S [MCP servers]
+        direction LR
+        DB[("<b>database_server</b><br/>stdio")]
+        CAL["<b>calendar_server</b><br/>stdio"]
+        IT["<b>internal_tools_server</b><br/>streamable HTTP"]
+    end
+
+    R --> DB
+    R --> CAL
+    R --> IT
+    DB --> IG
+    CAL --> IG
+    IT --> IG
+
+    IG["<b>injection_guard.py</b><br/>wraps results as untrusted data"] --> F(["Claude → final response<br/>+ call_logger.py trace"])
 ```
 
 ### Example flow
@@ -208,6 +211,7 @@ mcp-ecosystem/
 ├── .env.example
 ├── .gitignore
 ├── requirements.txt
+├── LICENSE
 ├── README.md
 └── run.sh
 ```
@@ -226,7 +230,7 @@ mcp-ecosystem/
 
 ```bash
 git clone https://github.com/masudibnmusa/MCP-Server-Ecosystem.git
-cd mcp-ecosystem
+cd MCP-Server-Ecosystem
 
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
@@ -492,4 +496,4 @@ To add a new server: create it under `servers/`, annotate every tool, document i
 
 ## License
 
-MIT
+Released under the [MIT License](LICENSE).
