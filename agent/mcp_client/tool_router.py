@@ -3,6 +3,7 @@
 Failure handling policy (retries, waiting for reconnects) lives in orchestration/degradation.py.
 """
 import asyncio
+import json
 from dataclasses import dataclass
 
 from mcp.shared.exceptions import McpError
@@ -80,7 +81,7 @@ class ToolRouter:
 
         conn = self.manager.connections.get(info.server)
         if conn is None or conn.state != "up" or conn.session is None:
-            raise ServerUnavailable(info.server, conn.last_error or "" if conn else "")
+            raise ServerUnavailable(info.server, (conn.last_error or "") if conn else "")
 
         timeout = conn.spec.call_timeout_s or self.cfg.call_timeout_s
         try:
@@ -94,4 +95,8 @@ class ToolRouter:
             conn.mark_lost(f"connection error during {info.namespaced}")
             raise ConnectionLost(f"Connection to '{info.server}' was lost during the call ({type(e).__name__}).") from e
 
-        return ToolResult(_flatten(res.content), bool(res.isError))
+        text = _flatten(res.content)
+        if not text:
+            structured = getattr(res, "structuredContent", None)
+            text = json.dumps(structured, default=str) if structured else "(no output)"
+        return ToolResult(text, bool(res.isError))

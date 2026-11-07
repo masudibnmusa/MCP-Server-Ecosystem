@@ -97,7 +97,7 @@ class AgentLoop:
 
             step.status, step.result = "done", _strip_prefix(text)
             if is_last:
-                final = text
+                final = step.result or text
 
         if final is None:
             final = await self._tool_loop(
@@ -115,8 +115,19 @@ class AgentLoop:
             self.messages.append({"role": "assistant", "content": resp.content})
 
             uses = [b for b in resp.content if b.type == "tool_use"]
-            if resp.stop_reason != "tool_use" or not uses:
+            if not uses:
                 return "".join(b.text for b in resp.content if b.type == "text").strip()
+
+            if resp.stop_reason != "tool_use":
+                # Cut off mid tool call (e.g. max_tokens): the arguments may be incomplete, so don't
+                # run them, but every tool_use still needs a tool_result or the history is invalid.
+                results = [
+                    _tool_result(b.id, "Your response was cut off before this call was complete. "
+                                 "It was not run. Try again with shorter arguments.", True)
+                    for b in uses
+                ]
+                self.messages.append({"role": "user", "content": results})
+                continue
 
             results = [await self._run_tool_call(b) for b in uses]  # sequential: keeps approvals ordered
             self.messages.append({"role": "user", "content": results})
