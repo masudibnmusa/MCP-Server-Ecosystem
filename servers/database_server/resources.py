@@ -13,7 +13,7 @@ def register(mcp: FastMCP) -> None:
         with closing(read_only_connection()) as conn:
             rows = conn.execute(
                 "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL "
-                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                "AND name NOT GLOB 'sqlite_*' ORDER BY name"
             ).fetchall()
         return ";\n\n".join(r[0] for r in rows) + ";"
 

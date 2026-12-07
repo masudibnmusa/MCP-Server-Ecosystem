@@ -47,7 +47,7 @@ def table_names(conn: sqlite3.Connection, include_views: bool = True) -> list[st
     kinds = "('table','view')" if include_views else "('table')"
     rows = conn.execute(
         f"SELECT name FROM sqlite_master WHERE type IN {kinds} "
-        "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        "AND name NOT GLOB 'sqlite_*' ORDER BY name"
     )
     return [r[0] for r in rows]
 
