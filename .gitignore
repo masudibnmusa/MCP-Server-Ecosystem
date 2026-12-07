@@ -13,3 +13,5 @@ data/chat_outbox.jsonl
 
 credentials.json
 token.json
+data/tickets.jsonl.lock
+data/chat_outbox.jsonl.lock

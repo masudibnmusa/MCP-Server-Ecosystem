@@ -32,7 +32,7 @@ The agent plans across servers: query the database, find free calendar slots, cr
 ## Features
 
 - **Three focused MCP servers**: database, calendar, internal tools
-- **Dynamic discovery**: tools, resources, and prompts are listed at runtime
+- **Dynamic discovery**: the agent follows capability pages and refreshes its cache when servers announce changes
 - **Namespaced tools** (e.g. `calendar__create_event`) to avoid collisions
 - **Two transports**: stdio for local servers, streamable HTTP for remote/shared ones
 - **Planner**: drafts a cross-server plan, executes step by step, re-plans on failure
@@ -305,6 +305,14 @@ Plan:
 
 ---
 
+## Conversation history
+
+The agent keeps excerpts from the six most recent turns and up to 24 recent action records in memory for the current session. It trims older tool exchanges during long tasks while keeping each call paired with its result. The newest exchange stays intact when it exceeds the working history budget. Operation IDs can be used to check unconfirmed writes even after the conversation ends.
+
+## Retrying writes
+
+Ticket creation, chat queueing, and calendar event creation accept an optional `operation_id` containing 32 lowercase hexadecimal characters. The agent supplies one when it calls these tools. Keep the same ID and arguments when retrying a write after a timeout. Use the same server's `get_operation_status` tool with the ID and original tool name to check whether the write was recorded. A missing record means the write has yet to be observed.
+
 ## Observability
 
 Every tool call is written to `data/logs/` with:
@@ -332,6 +340,8 @@ python -m pytest
 ```
 
 The regression tests cover approval display, tool metadata changes, CLI errors, private traces, HTTP token validation, calendar availability and concurrent ICS writes, SQLite discovery and binary output, and repeatable demo seeding. They use temporary files and mocked external services.
+
+GitHub Actions also runs the MCP transport smoke test. Run it locally with `RUN_MCP_SMOKE=1 python -m pytest` to exercise subprocesses and a loopback HTTP server.
 
 ---
 

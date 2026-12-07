@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta
 from functools import lru_cache
+from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 
 from servers.shared.annotations import READ_ONLY, WRITE_ADDITIVE
 from servers.shared.errors import ToolInputError
+from servers.shared.operations import OperationId
 
 from . import config
 from .providers import get_provider
@@ -88,13 +90,20 @@ def register(mcp: FastMCP) -> None:
         end: str,
         attendees: list[str] | None = None,
         description: str = "",
+        operation_id: OperationId | None = None,
     ) -> dict:
         """Create a calendar event. Requires user approval. Call find_free_slots first so the
-        event does not collide with existing ones."""
+        event does not collide with existing ones. Reuse operation_id only to retry the same request."""
         if not title.strip():
             raise ToolInputError("'title' must not be empty.")
         s, e = _parse(start, "start"), _parse(end, "end")
         _check_range(s, e)
 
-        ev = _provider().create_event(title.strip(), s, e, attendees or [], description)
+        ev = _provider().create_event(title.strip(), s, e, attendees or [], description, operation_id)
         return ev.to_dict()
+
+    @mcp.tool(annotations=READ_ONLY)
+    def get_operation_status(operation_id: OperationId, tool: Literal["create_event"] = "create_event") -> dict:
+        """Find the recorded outcome of a create_event call by operation_id."""
+        event_id = _provider().find_operation(operation_id)
+        return {"status": "applied", "id": event_id} if event_id else {"status": "not_found"}

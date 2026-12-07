@@ -13,6 +13,12 @@ from contextlib import AsyncExitStack
 from typing import Callable
 
 from mcp import ClientSession, StdioServerParameters
+from mcp.types import (
+    PromptListChangedNotification,
+    ResourceListChangedNotification,
+    ServerNotification,
+    ToolListChangedNotification,
+)
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamablehttp_client
 from pydantic import AnyUrl
@@ -52,7 +58,7 @@ class ServerConnection:
         self.last_error: str | None = None
         self._ready = asyncio.Event()
         self._stop = asyncio.Event()
-        self._lost = asyncio.Event()
+        self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
 
     # ---- lifecycle -------------------------------------------------------------------
@@ -65,7 +71,7 @@ class ServerConnection:
 
     async def stop(self) -> None:
         self._stop.set()
-        self._lost.set()  # wake the waiter
+        self._wake.set()  # wake the waiter
         if self._task:
             try:
                 await asyncio.wait_for(self._task, 10)
@@ -77,7 +83,7 @@ class ServerConnection:
         if self.state == "up":
             self.last_error = reason
             self._set_state("down", reason)  # immediately, so callers stop using the old session
-            self._lost.set()
+            self._wake.set()
 
     # ---- internals -------------------------------------------------------------------
     def _set_state(self, state: str, error: str | None = None) -> None:
@@ -103,14 +109,22 @@ class ServerConnection:
         read, write, _ = await stack.enter_async_context(streamablehttp_client(spec.url, headers=headers))
         return read, write
 
-    async def _wait_for_stop_or_loss(self) -> None:
-        stop = asyncio.ensure_future(self._stop.wait())
-        lost = asyncio.ensure_future(self._lost.wait())
-        try:
-            await asyncio.wait({stop, lost}, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            stop.cancel()
-            lost.cancel()
+    async def _handle_message(self, message) -> None:
+        if isinstance(message, ServerNotification) and isinstance(
+            message.root, (ToolListChangedNotification, ResourceListChangedNotification, PromptListChangedNotification)
+        ):
+            self.capabilities = None
+            self._wake.set()
+
+    async def _watch_capabilities(self, session: ClientSession) -> None:
+        while self.state == "up" and not self._stop.is_set():
+            await self._wake.wait()
+            self._wake.clear()
+            if self._stop.is_set() or self.state != "up":
+                break
+            caps = await asyncio.wait_for(load_capabilities(self.spec, session), self.cfg.connect_timeout_s)
+            if not self._wake.is_set():
+                self.capabilities = caps
 
     async def _sleep_or_stop(self, seconds: float) -> None:
         try:
@@ -123,19 +137,22 @@ class ServerConnection:
         while not self._stop.is_set():
             try:
                 async with AsyncExitStack() as stack:
+                    self._wake.clear()
                     read, write = await self._open_transport(stack)
-                    session = await stack.enter_async_context(ClientSession(read, write))
+                    session = await stack.enter_async_context(
+                        ClientSession(read, write, message_handler=self._handle_message)
+                    )
                     await asyncio.wait_for(session.initialize(), self.cfg.connect_timeout_s)
-                    self.capabilities = await asyncio.wait_for(
+                    caps = await asyncio.wait_for(
                         load_capabilities(self.spec, session), self.cfg.connect_timeout_s
                     )
+                    self.capabilities = None if self._wake.is_set() else caps
                     self.session = session
                     self.last_error = None
-                    self._lost.clear()
                     self._set_state("up")
                     backoff = 1.0
                     self._ready.set()
-                    await self._wait_for_stop_or_loss()
+                    await self._watch_capabilities(session)
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # includes ExceptionGroup raised by anyio task groups

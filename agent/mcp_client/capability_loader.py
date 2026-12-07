@@ -1,11 +1,9 @@
-"""List tools, resources, and prompts from one connected server.
-
-Note: pagination cursors are not followed. FastMCP servers return everything in one page.
-"""
+"""List every page of tools, resources, resource templates, and prompts."""
 import logging
 from dataclasses import dataclass, field
 
 from mcp.shared.exceptions import McpError
+from mcp.types import METHOD_NOT_FOUND, PaginatedRequestParams
 
 from registry.registry_loader import ServerSpec
 
@@ -54,17 +52,30 @@ class Capabilities:
 
 
 async def _list(fn, attr: str) -> list:
-    try:
-        return list(getattr(await fn(), attr))
-    except McpError:
-        return []  # server does not support this capability
+    items = []
+    cursor = None
+    visited: set[str] = set()
+    while True:
+        try:
+            page = await (fn() if cursor is None else fn(params=PaginatedRequestParams(cursor=cursor)))
+        except McpError as exc:
+            if cursor is None and exc.error.code == METHOD_NOT_FOUND:
+                return []
+            raise
+        items.extend(getattr(page, attr))
+        cursor = page.nextCursor
+        if cursor is None:
+            return items
+        if cursor in visited:
+            raise RuntimeError(f"Server repeated a pagination cursor for {attr}.")
+        visited.add(cursor)
 
 
 async def load_capabilities(spec: ServerSpec, session) -> Capabilities:
     caps = Capabilities()
     seen: set[str] = set()
 
-    for t in (await session.list_tools()).tools:
+    for t in await _list(session.list_tools, "tools"):
         try:
             ns = make_name(spec.name, t.name)
         except NamespaceError as e:
