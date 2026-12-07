@@ -333,6 +333,8 @@ python -m pytest
 
 The regression tests cover approval display, tool metadata changes, CLI errors, private traces, HTTP token validation, calendar availability and concurrent ICS writes, SQLite discovery and binary output, and repeatable demo seeding. They use temporary files and mocked external services.
 
+GitHub Actions also runs the MCP transport smoke test. Run it locally with `RUN_MCP_SMOKE=1 python -m pytest` to exercise subprocesses and a loopback HTTP server.
+
 ---
 
 ## Debugging with MCP Inspector
