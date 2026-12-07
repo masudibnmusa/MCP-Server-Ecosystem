@@ -18,6 +18,7 @@ from security.injection_guard import guard_result
 
 from .approval_gate import DENIED, ApprovalGate
 from .degradation import DegradationPolicy
+from .history import ACTIVE_HISTORY_CHARS, ConversationHistory, trim_active
 from .planner import Plan, Planner
 from .tool_selector import ToolSelector
 
@@ -53,15 +54,21 @@ class AgentLoop:
         self.cfg, self.llm, self.router, self.planner = cfg, llm, router, planner
         self.selector, self.gate, self.policy, self.logger = selector, gate, policy, logger
         self.context = context
-        self.messages: list[dict] = []  # conversation history across turns
+        self.messages: list[dict] = []
+        self.history = ConversationHistory()
+        self._task = ""
+        self._trimmed = False
 
     async def run(self, task: str) -> str:
-        checkpoint = len(self.messages)
+        self._task = task
+        self._trimmed = False
         try:
-            return await self._run(task)
-        except BaseException:
-            del self.messages[checkpoint:]  # never leave a dangling tool_use in the history
-            raise
+            answer = await self._run(task)
+            self.history.remember_turn(task, answer)
+            return answer
+        finally:
+            self.messages.clear()
+            self._task = ""
 
     async def _run(self, task: str) -> str:
         system = build_system_prompt(self.policy.unavailable_servers(), self.context)
@@ -70,7 +77,7 @@ class AgentLoop:
             return "No tools are available right now (servers are down or access is denied)."
         tool_defs = [t.to_llm() for t in tools]
 
-        plan = await self.planner.draft(task, tools)
+        plan = await self.planner.draft(self.history.with_request(task), tools)
         self._show_plan("Plan", plan)
         self.logger.event("plan", step_count=len(plan.steps))
 
@@ -91,7 +98,7 @@ class AgentLoop:
                 if replans >= self.cfg.max_replans:
                     return self._give_up(plan, step.result)
                 replans += 1
-                plan = await self.planner.replan(task, plan, step, tools)
+                plan = await self.planner.replan(self.history.with_request(task), plan, step, tools)
                 self._show_plan("Revised plan", plan)
                 self.logger.event("replan", step_count=len(plan.steps))
                 continue
@@ -112,7 +119,10 @@ class AgentLoop:
     async def _tool_loop(self, system: str, tool_defs: list[dict], user_text: str) -> str:
         self.messages.append({"role": "user", "content": user_text})
         for _ in range(self.cfg.max_tool_rounds):
-            resp = await self.llm.complete(system, self.messages, tool_defs)
+            self._trimmed = trim_active(self.messages) or self._trimmed
+            context = self.history.context(self._task if self._trimmed else "")
+            messages = [{"role": "user", "content": context}, *self.messages] if context else self.messages
+            resp = await self.llm.complete(system, messages, tool_defs)
             self.messages.append({"role": "assistant", "content": resp.content})
 
             uses = [b for b in resp.content if b.type == "tool_use"]
@@ -130,11 +140,12 @@ class AgentLoop:
                 self.messages.append({"role": "user", "content": results})
                 continue
 
-            results = [await self._run_tool_call(b) for b in uses]  # sequential: keeps approvals ordered
+            result_budget = max(1, ACTIVE_HISTORY_CHARS // (3 * len(uses)))
+            results = [await self._run_tool_call(b, result_budget) for b in uses]
             self.messages.append({"role": "user", "content": results})
         return "STEP FAILED: too many tool rounds without finishing."
 
-    async def _run_tool_call(self, block) -> dict:
+    async def _run_tool_call(self, block, result_budget: int = ACTIVE_HISTORY_CHARS) -> dict:
         args = block.input if isinstance(block.input, dict) else {}
         info = self.router.resolve(block.name)
         if info is None:
@@ -148,12 +159,18 @@ class AgentLoop:
                 operation_id = uuid4().hex
                 args = {**args, "operation_id": operation_id}
 
+        if not isinstance(operation_id, str) or not re.fullmatch(r"[0-9a-f]{32}", operation_id):
+            operation_id = None
+        reference = operation_id or block.id
+
         print(f"  → {info.namespaced} {json.dumps(args, default=str)[:120]}")
 
         approval = "auto"
-        if self.gate.needs_approval(info):
+        needs_approval = self.gate.needs_approval(info)
+        if needs_approval:
             approval = await self.gate.request(info, args)
             if approval == DENIED:
+                self.history.remember_action(info.namespaced, reference, "denied", operation_id)
                 self.logger.record_call(
                     server=info.server, tool=info.name, is_error=True, latency_ms=0, approval=DENIED,
                 )
@@ -164,11 +181,17 @@ class AgentLoop:
                     True,
                 )
 
+        if needs_approval:
+            self.history.remember_action(info.namespaced, reference, "unconfirmed", operation_id)
         start = time.perf_counter()
         result = await self.policy.call(info, args)
+        if needs_approval and not result.is_error:
+            self.history.remember_action(info.namespaced, reference, "applied", operation_id)
+        if info.trusted and info.read_only and info.name == "get_operation_status" and not result.is_error:
+            self._remember_lookup(info.server, args, result.text)
         latency_ms = int((time.perf_counter() - start) * 1000)
 
-        guarded = guard_result(info.server, info.name, result.text, self.cfg.max_result_chars)
+        guarded = guard_result(info.server, info.name, result.text, min(self.cfg.max_result_chars, result_budget))
         if guarded.flagged:
             print(f"  ⚠ result from {info.namespaced} looks like it contains instructions (treated as data)")
         print(f"    {'✗' if result.is_error else '✓'} {latency_ms} ms")
@@ -179,7 +202,7 @@ class AgentLoop:
             flagged=guarded.flagged or None,
         )
         output = guarded.text
-        if isinstance(operation_id, str) and re.fullmatch(r"[0-9a-f]{32}", operation_id):
+        if operation_id:
             output += f"\nOperation ID: {operation_id}"
             if result.is_error:
                 output += (
@@ -187,6 +210,20 @@ class AgentLoop:
                     "If retrying the same write, keep the same ID and arguments."
                 )
         return _tool_result(block.id, output, result.is_error)
+
+    def _remember_lookup(self, server: str, args: dict, text: str) -> None:
+        operation_id = args.get("operation_id")
+        if not isinstance(operation_id, str) or not re.fullmatch(r"[0-9a-f]{32}", operation_id):
+            return
+        try:
+            outcome = json.loads(text)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(outcome, dict) or outcome.get("status") != "applied":
+            return
+        tool = args.get("tool", "create_event")
+        if isinstance(tool, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", tool):
+            self.history.remember_action(f"{server}__{tool}", operation_id, "applied", operation_id)
 
     @staticmethod
     def _show_plan(label: str, plan: Plan) -> None:
