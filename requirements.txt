@@ -4,6 +4,7 @@ jsonschema>=4.0.0
 sqlglot>=25.0.0
 icalendar>=6.1.0,<8
 recurring-ical-events>=3.8,<4
+filelock>=3.16,<5
 pydantic>=2.0.0
 python-dotenv>=1.0.0
 uvicorn>=0.30.0

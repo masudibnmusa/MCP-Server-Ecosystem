@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
+from servers.shared.errors import ToolInputError
+
 
 @dataclass
 class Event:
@@ -22,6 +24,15 @@ class Event:
             "attendees": self.attendees,
             "description": self.description,
         }
+
+
+def require_free_time(conflicts: list[Event]) -> None:
+    if conflicts:
+        names = ", ".join(f"{event.title} ({event.start:%H:%M}-{event.end:%H:%M})" for event in conflicts)
+        raise ToolInputError(
+            f"That time overlaps existing events: {names}.",
+            hint="Call find_free_slots to choose a free time.",
+        )
 
 
 class CalendarProvider(Protocol):

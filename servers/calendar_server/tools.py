@@ -97,12 +97,5 @@ def register(mcp: FastMCP) -> None:
         s, e = _parse(start, "start"), _parse(end, "end")
         _check_range(s, e)
 
-        conflicts = _provider().list_events(s, e)
-        if conflicts:
-            names = ", ".join(f"{c.title} ({c.start:%H:%M}-{c.end:%H:%M})" for c in conflicts)
-            raise ToolInputError(
-                f"That time overlaps existing events: {names}.",
-                hint="Call find_free_slots to choose a free time.",
-            )
         ev = _provider().create_event(title.strip(), s, e, attendees or [], description)
         return ev.to_dict()

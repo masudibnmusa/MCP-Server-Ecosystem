@@ -2,13 +2,17 @@
 import uuid
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-from recurring_ical_events import of
+from filelock import FileLock, Timeout
 from icalendar import Calendar
 from icalendar import Event as IcsEvent
+from recurring_ical_events import of
+
+from servers.shared.errors import ToolExecutionError
 
 from .. import config
-from . import Event
+from . import Event, require_free_time
 
 
 def _as_datetime(value) -> datetime:
@@ -26,7 +30,7 @@ def _as_list(value) -> list:
 
 class IcsProvider:
     def __init__(self, path: Path):
-        self.path = path
+        self.path = path.resolve()
 
     def _load(self) -> Calendar:
         if self.path.exists():
@@ -37,8 +41,12 @@ class IcsProvider:
         return cal
 
     def list_events(self, start: datetime, end: datetime) -> list[Event]:
+        return self._list_events(self._load(), start, end)
+
+    @staticmethod
+    def _list_events(cal: Calendar, start: datetime, end: datetime) -> list[Event]:
         events: list[Event] = []
-        for comp in of(self._load()).between(start, end):
+        for comp in of(cal).between(start, end):
             s, e = _as_datetime(comp.start), _as_datetime(comp.end)
             if e > start and s < end:
                 attendees = [str(a).replace("mailto:", "") for a in _as_list(comp.get("ATTENDEE"))]
@@ -55,7 +63,6 @@ class IcsProvider:
         return sorted(events, key=lambda ev: ev.start)
 
     def create_event(self, title, start, end, attendees, description) -> Event:
-        cal = self._load()
         uid = f"{uuid.uuid4()}@mcp-ecosystem"
         ev = IcsEvent()
         ev.add("uid", uid)
@@ -67,7 +74,23 @@ class IcsProvider:
             ev.add("description", description)
         for a in attendees:
             ev.add("attendee", f"mailto:{a}")
-        cal.add_component(ev)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_bytes(cal.to_ical())
+        try:
+            with FileLock(self.path.with_name(self.path.name + ".lock"), timeout=5):
+                cal = self._load()
+                require_free_time(self._list_events(cal, start, end))
+                cal.add_component(ev)
+                self._save(cal)
+        except Timeout as exc:
+            raise ToolExecutionError("The calendar is busy.", hint="Try again shortly.") from exc
         return Event(uid, title, start, end, list(attendees), description)
+
+    def _save(self, cal: Calendar) -> None:
+        tmp = NamedTemporaryFile(dir=self.path.parent, delete=False)
+        temp_path = Path(tmp.name)
+        try:
+            with tmp:
+                tmp.write(cal.to_ical())
+            temp_path.replace(self.path)
+        finally:
+            temp_path.unlink(missing_ok=True)

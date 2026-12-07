@@ -3,7 +3,7 @@ from datetime import date, datetime, time
 
 from .. import config
 from ..auth import get_credentials
-from . import Event
+from . import Event, require_free_time
 
 
 def _parse(d: dict) -> datetime:
@@ -47,6 +47,7 @@ class GoogleProvider:
         return events
 
     def create_event(self, title, start, end, attendees, description) -> Event:
+        require_free_time(self.list_events(start, end))
         body = {
             "summary": title,
             "description": description,
