@@ -244,7 +244,8 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Then edit `.env` (see [Configuration](#configuration)).
+Set `ANTHROPIC_API_KEY` and generate a private `HTTP_SERVER_TOKEN` before running the demo.
+Generate a token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
 ### Seed the demo data
 
@@ -267,7 +268,7 @@ The calendar server uses `data/sample_calendar.ics` by default, so no OAuth setu
 | `DB_PATH` | SQLite database path | `data/sample_db/demo.sqlite` |
 | `CALENDAR_PROVIDER` | `ics` or `google` | `ics` |
 | `ICS_PATH` | Local calendar file | `data/sample_calendar.ics` |
-| `HTTP_SERVER_TOKEN` | Bearer token for remote servers | `change-me` |
+| `HTTP_SERVER_TOKEN` | Bearer token for remote servers | Generated private token |
 | `LOG_DIR` | Where call traces are written | `data/logs` |
 
 Never commit `.env`. Credentials are loaded through `security/secrets_manager.py`.
