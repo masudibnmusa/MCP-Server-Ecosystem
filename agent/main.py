@@ -53,12 +53,14 @@ def print_status(manager: ConnectionManager, router: ToolRouter) -> None:
     print("Type a request, or /tools /servers /prompts /prompt /quit")
 
 
-async def run_task(agent: AgentLoop, task: str) -> None:
+async def run_task(agent: AgentLoop, task: str) -> int:
     try:
         answer = await agent.run(task)
         print(f"\n{answer}")
     except Exception as e:
-        print(f"\nError: {type(e).__name__}: {e}")
+        print(f"\nError: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 async def expand_prompt(manager: ConnectionManager, line: str) -> str | None:
@@ -86,6 +88,7 @@ async def amain(args: argparse.Namespace) -> int:
         if state in ("up", "down"):
             print(f"\n[server {name}: {state}{' - ' + error if error and state == 'down' else ''}]", file=sys.stderr)
 
+    exit_code = 0
     async with ConnectionManager(specs, cfg, on_state) as manager:
         router = ToolRouter(manager, permissions, cfg)
         llm = LLMClient(cfg.model, cfg.max_tokens)
@@ -102,7 +105,7 @@ async def amain(args: argparse.Namespace) -> int:
         )
 
         if args.task:
-            await run_task(agent, " ".join(args.task))
+            exit_code = await run_task(agent, " ".join(args.task))
         else:
             print_status(manager, router)
             while True:
@@ -137,7 +140,7 @@ async def amain(args: argparse.Namespace) -> int:
                 await run_task(agent, task)
 
     print(f"\nTrace: {logger.path}")
-    return 0
+    return exit_code
 
 
 def main() -> int:
