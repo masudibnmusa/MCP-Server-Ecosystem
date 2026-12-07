@@ -37,7 +37,7 @@ class ApprovalGate:
         if not tool.trusted:
             effect += " (server not trusted)"
         args = json.dumps(arguments, indent=2, default=str)
-        args = "\n".join("│   " + line[:500] for line in args.splitlines())
+        args = "\n".join("│   " + line for line in args.splitlines())
 
         print("\n┌─ Approval needed ─────────────────────────────")
         print(f"│ tool:   {tool.namespaced}")
