@@ -253,7 +253,7 @@ Generate a token with `python -c "import secrets; print(secrets.token_urlsafe(32
 python -m data.seed              # creates data/sample_db/demo.sqlite
 ```
 
-The calendar server uses `data/sample_calendar.ics` by default, so no OAuth setup is needed to get started.
+Seeding creates missing demo files and preserves existing data. The calendar server uses `data/sample_calendar.ics` by default, so no OAuth setup is needed to get started.
 
 ---
 
