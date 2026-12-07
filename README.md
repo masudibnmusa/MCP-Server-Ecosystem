@@ -32,7 +32,7 @@ The agent plans across servers: query the database, find free calendar slots, cr
 ## Features
 
 - **Three focused MCP servers**: database, calendar, internal tools
-- **Dynamic discovery**: tools, resources, and prompts are listed at runtime
+- **Dynamic discovery**: the agent follows capability pages and refreshes its cache when servers announce changes
 - **Namespaced tools** (e.g. `calendar__create_event`) to avoid collisions
 - **Two transports**: stdio for local servers, streamable HTTP for remote/shared ones
 - **Planner**: drafts a cross-server plan, executes step by step, re-plans on failure

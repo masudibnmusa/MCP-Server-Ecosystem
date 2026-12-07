@@ -53,8 +53,9 @@ def print_status(manager: ConnectionManager, router: ToolRouter) -> None:
     print("Type a request, or /tools /servers /prompts /prompt /quit")
 
 
-async def run_task(agent: AgentLoop, task: str) -> int:
+async def run_task(agent: AgentLoop, manager: ConnectionManager, task: str) -> int:
     try:
+        agent.context = await collect_schema_context(manager)
         answer = await agent.run(task)
         print(f"\n{answer}")
     except Exception as e:
@@ -105,11 +106,10 @@ async def amain(args: argparse.Namespace) -> int:
             gate=ApprovalGate(auto_approve=args.auto_approve),
             policy=DegradationPolicy(router, manager, cfg.reconnect_wait_s),
             logger=logger,
-            context=await collect_schema_context(manager),
         )
 
         if args.task:
-            exit_code = await run_task(agent, " ".join(args.task))
+            exit_code = await run_task(agent, manager, " ".join(args.task))
         else:
             print_status(manager, router)
             while True:
@@ -141,7 +141,7 @@ async def amain(args: argparse.Namespace) -> int:
                     print(f"\n(prompt expanded)\n{task}")
                 else:
                     task = line
-                await run_task(agent, task)
+                await run_task(agent, manager, task)
 
     print(f"\nTrace: {logger.path}")
     return exit_code
