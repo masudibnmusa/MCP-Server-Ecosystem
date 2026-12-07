@@ -4,6 +4,7 @@
 """
 import argparse
 import importlib
+from pathlib import Path
 
 import uvicorn
 
@@ -16,11 +17,22 @@ SERVERS = {
 }
 
 
-def run_http(mcp, host: str = "127.0.0.1", port: int = 8000) -> None:
+class _Server(uvicorn.Server):
+    def __init__(self, config: uvicorn.Config, ready_file: Path | None):
+        super().__init__(config)
+        self.ready_file = ready_file
+
+    async def startup(self, sockets=None) -> None:
+        await super().startup(sockets)
+        if self.started and self.ready_file is not None:
+            self.ready_file.touch()
+
+
+def run_http(mcp, host: str = "127.0.0.1", port: int = 8000, *, ready_file: Path | None = None) -> None:
     token = require_server_token()
     app = mcp.streamable_http_app()  # MCP endpoint is served at /mcp
     app.add_middleware(BearerAuthMiddleware, token=token)
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    _Server(uvicorn.Config(app, host=host, port=port, log_level="info"), ready_file).run()
 
 
 if __name__ == "__main__":
