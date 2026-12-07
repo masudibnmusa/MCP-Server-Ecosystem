@@ -16,20 +16,20 @@ DENIED = "denied"
 class ApprovalGate:
     def __init__(self, auto_approve: bool = False):
         self.auto_approve = auto_approve  # demo/testing only
-        self._always: set[str] = set()
+        self._always: dict[str, ToolInfo] = {}
 
     def needs_approval(self, tool: ToolInfo) -> bool:
         return not (tool.read_only and tool.trusted)
 
     async def request(self, tool: ToolInfo, arguments: dict) -> str:
-        if tool.namespaced in self._always:
+        if self._always.get(tool.namespaced) == tool:
             return APPROVED_ALWAYS
         if self.auto_approve:
             print(f"  [auto-approved] {tool.namespaced}")
             return APPROVED
         decision = await asyncio.to_thread(self._ask, tool, arguments)
         if decision == APPROVED_ALWAYS:
-            self._always.add(tool.namespaced)
+            self._always[tool.namespaced] = tool
         return decision
 
     def _ask(self, tool: ToolInfo, arguments: dict) -> str:

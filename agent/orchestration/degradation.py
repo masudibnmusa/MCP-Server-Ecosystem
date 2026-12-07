@@ -1,7 +1,7 @@
 """What to do when a server is down or a call fails. Rules:
 
 - Call never started (server down): wait briefly for a reconnect, then retry once. Safe for writes.
-- Read-only tool timed out / connection dropped: wait for reconnect and retry once.
+- Trusted read-only tool timed out / connection dropped: wait for reconnect and retry once.
 - WRITE tool timed out / connection dropped: NEVER retry automatically (could duplicate the
   action). Tell the model the outcome is unknown so it verifies first.
 - Otherwise return an LLM-readable error so the agent can skip that part and tell the user.
@@ -62,7 +62,7 @@ class DegradationPolicy:
                 )
 
             except (ToolTimeout, ConnectionLost) as e:
-                if info.read_only:
+                if info.trusted and info.read_only:
                     if attempts < self.read_retries and await self._wait_until_up(info.server):
                         attempts += 1
                         continue
