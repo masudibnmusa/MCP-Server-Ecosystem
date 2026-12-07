@@ -71,7 +71,7 @@ class AgentLoop:
 
         plan = await self.planner.draft(task, tools)
         self._show_plan("Plan", plan)
-        self.logger.event("plan", steps=[s.description for s in plan.steps])
+        self.logger.event("plan", step_count=len(plan.steps))
 
         final: str | None = None
         replans = 0
@@ -86,13 +86,13 @@ class AgentLoop:
 
             if _failed(text):
                 step.status, step.result = "failed", _strip_prefix(text)
-                self.logger.event("step_failed", step=step.id, reason=step.result)
+                self.logger.event("step_failed", step=step.id)
                 if replans >= self.cfg.max_replans:
                     return self._give_up(plan, step.result)
                 replans += 1
                 plan = await self.planner.replan(task, plan, step, tools)
                 self._show_plan("Revised plan", plan)
-                self.logger.event("replan", steps=[s.description for s in plan.steps])
+                self.logger.event("replan", step_count=len(plan.steps))
                 continue
 
             step.status, step.result = "done", _strip_prefix(text)
@@ -147,8 +147,7 @@ class AgentLoop:
             approval = await self.gate.request(info, args)
             if approval == DENIED:
                 self.logger.record_call(
-                    server=info.server, tool=info.name, arguments=args,
-                    result="(denied by user)", is_error=True, latency_ms=0, approval=DENIED,
+                    server=info.server, tool=info.name, is_error=True, latency_ms=0, approval=DENIED,
                 )
                 return _tool_result(
                     block.id,
@@ -167,7 +166,7 @@ class AgentLoop:
         print(f"    {'✗' if result.is_error else '✓'} {latency_ms} ms")
 
         self.logger.record_call(
-            server=info.server, tool=info.name, arguments=args, result=result.text,
+            server=info.server, tool=info.name,
             is_error=result.is_error, latency_ms=latency_ms, approval=approval,
             flagged=guarded.flagged or None,
         )

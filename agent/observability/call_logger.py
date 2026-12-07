@@ -1,22 +1,22 @@
-"""One JSON line per event. Every tool call records server, args, result, latency, approval."""
+"""One JSON line per event with tool-call metadata."""
 import json
+import os
 from datetime import datetime
 from pathlib import Path
-
-from security.secrets_manager import redact
-
-MAX_RESULT_CHARS = 2000
+from uuid import uuid4
 
 
 class CallLogger:
     def __init__(self, log_dir: Path, session_id: str | None = None):
-        log_dir.mkdir(parents=True, exist_ok=True)
-        self.session_id = session_id or datetime.now().strftime("%Y%m%d-%H%M%S")
+        log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.session_id = session_id or f"{timestamp}-{uuid4().hex[:12]}"
         self.path = log_dir / f"{self.session_id}.jsonl"
+        os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
 
     def _write(self, record: dict) -> None:
         record = {"ts": datetime.now().isoformat(timespec="seconds"), **record}
-        line = redact(json.dumps(record, default=str))
+        line = json.dumps(record, default=str)
         with self.path.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
 
@@ -25,8 +25,6 @@ class CallLogger:
         *,
         server: str,
         tool: str,
-        arguments: dict,
-        result: str,
         is_error: bool,
         latency_ms: int,
         approval: str,
@@ -37,8 +35,6 @@ class CallLogger:
                 "kind": "tool_call",
                 "server": server,
                 "tool": tool,
-                "arguments": arguments,
-                "result": result[:MAX_RESULT_CHARS],
                 "is_error": is_error,
                 "latency_ms": latency_ms,
                 "approval": approval,

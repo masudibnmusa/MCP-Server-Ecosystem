@@ -40,7 +40,7 @@ The agent plans across servers: query the database, find free calendar slots, cr
 - **Defense in depth for SQL**: read-only connection, `sqlglot` AST validation, row limits, timeouts
 - **Prompt-injection hygiene**: tool results are treated as untrusted data
 - **Graceful degradation**: health checks, reconnects with backoff, and fallback behavior when a server is down
-- **Full call tracing**: every tool call logged with server, arguments, result, and latency
+- **Call tracing**: tool calls logged with server, status, timing, and approval decision
 - **Declarative registry**: add or remove servers via `registry/servers.json`, no code changes
 
 ---
@@ -431,10 +431,11 @@ Every tool call is written to `data/logs/` with:
 
 - Timestamp
 - Namespaced tool name and owning server
-- Arguments
-- Result (truncated) or error
+- Success or error status
 - Latency
 - Approval decision (auto, approved, denied)
+
+Trace files contain execution metadata. Tool arguments, result bodies, and plan text stay out of traces.
 
 View a trace:
 

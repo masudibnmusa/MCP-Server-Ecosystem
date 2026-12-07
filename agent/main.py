@@ -82,7 +82,7 @@ async def amain(args: argparse.Namespace) -> int:
     permissions = Permissions.from_specs(specs)
 
     def on_state(name: str, state: str, error: str | None) -> None:
-        logger.event("server_state", server=name, state=state, error=error)
+        logger.event("server_state", server=name, state=state)
         if state in ("up", "down"):
             print(f"\n[server {name}: {state}{' - ' + error if error and state == 'down' else ''}]", file=sys.stderr)
 
