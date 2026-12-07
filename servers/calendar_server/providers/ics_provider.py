@@ -1,8 +1,9 @@
-"""Local .ics file backend. No OAuth needed. (Recurring events are not expanded.)"""
+"""Local .ics file backend. No OAuth needed."""
 import uuid
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
+from recurring_ical_events import of
 from icalendar import Calendar
 from icalendar import Event as IcsEvent
 
@@ -37,9 +38,8 @@ class IcsProvider:
 
     def list_events(self, start: datetime, end: datetime) -> list[Event]:
         events: list[Event] = []
-        for comp in self._load().walk("VEVENT"):
-            s = _as_datetime(comp.decoded("DTSTART"))
-            e = _as_datetime(comp.decoded("DTEND")) if comp.get("DTEND") else s
+        for comp in of(self._load()).between(start, end):
+            s, e = _as_datetime(comp.start), _as_datetime(comp.end)
             if e > start and s < end:
                 attendees = [str(a).replace("mailto:", "") for a in _as_list(comp.get("ATTENDEE"))]
                 events.append(
