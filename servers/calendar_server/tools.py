@@ -59,10 +59,11 @@ def register(mcp: FastMCP) -> None:
 
         slots: list[dict] = []
 
-        def add(slot_start: datetime) -> None:
-            slots.append(
-                {"start": slot_start.isoformat(), "end": (slot_start + delta).isoformat()}
-            )
+        def fill_gap(cursor: datetime, gap_end: datetime) -> None:
+            while len(slots) < limit and gap_end - cursor >= delta:
+                slot_end = cursor + delta
+                slots.append({"start": cursor.isoformat(), "end": slot_end.isoformat()})
+                cursor = slot_end
 
         day = s.date()
         while day <= e.date() and len(slots) < limit:
@@ -73,11 +74,9 @@ def register(mcp: FastMCP) -> None:
                 for b_start, b_end in busy:
                     if b_end <= cursor or b_start >= win_end:
                         continue
-                    if b_start - cursor >= delta and len(slots) < limit:
-                        add(cursor)
+                    fill_gap(cursor, b_start)
                     cursor = max(cursor, b_end)
-                if win_end - cursor >= delta and len(slots) < limit:
-                    add(cursor)
+                fill_gap(cursor, win_end)
             day += timedelta(days=1)
 
         return {"timezone": str(config.TZ), "duration_minutes": duration_minutes, "slots": slots}
