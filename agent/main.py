@@ -64,7 +64,11 @@ async def run_task(agent: AgentLoop, task: str) -> int:
 
 
 async def expand_prompt(manager: ConnectionManager, line: str) -> str | None:
-    parts = shlex.split(line)
+    try:
+        parts = shlex.split(line)
+    except ValueError as e:
+        print(f"Invalid /prompt arguments: {e}", file=sys.stderr)
+        return None
     if len(parts) < 3:
         print("Usage: /prompt <server> <name> [key=value ...]")
         return None

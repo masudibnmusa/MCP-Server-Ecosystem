@@ -24,3 +24,9 @@ async def test_one_shot_returns_the_task_exit_status(tmp_path, monkeypatch, caps
     assert "Trace:" in captured.out
     if expected:
         assert "service unavailable" in captured.err
+
+
+@pytest.mark.asyncio
+async def test_malformed_prompt_reports_error_without_leaving_the_session(capsys):
+    assert await main.expand_prompt(None, '/prompt calendar example customer="Acme') is None
+    assert "Invalid /prompt arguments" in capsys.readouterr().err
