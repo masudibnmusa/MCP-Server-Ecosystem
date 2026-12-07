@@ -59,3 +59,22 @@ def test_concurrent_calendar_writes_preserve_events_and_reject_conflicts(tmp_pat
     events = IcsProvider(path).list_events(start, start + 2 * hour)
     assert len(events) == 2
     assert events[1].title == "later"
+
+
+def test_ics_operation_can_be_looked_up_and_retried(tmp_path):
+    from uuid import uuid4
+
+    import pytest
+
+    provider = IcsProvider(tmp_path / "calendar.ics")
+    start = datetime(2026, 12, 8, 9, tzinfo=timezone.utc)
+    end = start + timedelta(hours=1)
+    operation_id = uuid4().hex
+
+    assert provider.find_operation(operation_id) is None
+    initial = provider.create_event("Meeting", start, end, [], "", operation_id)
+    assert provider.find_operation(operation_id) == initial.id
+    assert provider.create_event("Meeting", start, end, [], "", operation_id) == initial
+    assert len(provider.list_events(start, end)) == 1
+    with pytest.raises(ToolInputError, match="different request"):
+        provider.create_event("Different meeting", start, end, [], "", operation_id)

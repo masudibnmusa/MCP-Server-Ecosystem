@@ -2,7 +2,6 @@
 import uuid
 from datetime import datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from filelock import FileLock, Timeout
 from icalendar import Calendar
@@ -10,6 +9,7 @@ from icalendar import Event as IcsEvent
 from recurring_ical_events import of
 
 from servers.shared.errors import ToolExecutionError
+from servers.shared.operations import fingerprint, require_same_operation, write_atomically
 
 from .. import config
 from . import Event, require_free_time
@@ -62,14 +62,27 @@ class IcsProvider:
                 )
         return sorted(events, key=lambda ev: ev.start)
 
-    def create_event(self, title, start, end, attendees, description) -> Event:
-        uid = f"{uuid.uuid4()}@mcp-ecosystem"
+    @staticmethod
+    def _find_operation(cal: Calendar, operation_id: str):
+        uid = f"{operation_id}@mcp-ecosystem"
+        return next((event for event in cal.walk("VEVENT") if event.get("UID") == uid), None)
+
+    def find_operation(self, operation_id: str) -> str | None:
+        event = self._find_operation(self._load(), operation_id)
+        return str(event["UID"]) if event is not None and event.get("X-MCP-OPERATION") else None
+
+    def create_event(self, title, start, end, attendees, description, operation_id=None) -> Event:
+        uid = f"{operation_id or uuid.uuid4()}@mcp-ecosystem"
+        outcome = Event(uid, title, start, end, list(attendees), description)
         ev = IcsEvent()
         ev.add("uid", uid)
         ev.add("summary", title)
         ev.add("dtstart", start)
         ev.add("dtend", end)
         ev.add("dtstamp", datetime.now(config.TZ))
+        if operation_id:
+            digest = fingerprint(title, start.isoformat(), end.isoformat(), attendees, description)
+            ev.add("X-MCP-OPERATION", digest)
         if description:
             ev.add("description", description)
         for a in attendees:
@@ -78,19 +91,14 @@ class IcsProvider:
         try:
             with FileLock(self.path.with_name(self.path.name + ".lock"), timeout=5):
                 cal = self._load()
+                if operation_id:
+                    previous = self._find_operation(cal, operation_id)
+                    if previous is not None:
+                        require_same_operation(previous.get("X-MCP-OPERATION") == digest)
+                        return outcome
                 require_free_time(self._list_events(cal, start, end))
                 cal.add_component(ev)
-                self._save(cal)
+                write_atomically(self.path, cal.to_ical())
         except Timeout as exc:
             raise ToolExecutionError("The calendar is busy.", hint="Try again shortly.") from exc
-        return Event(uid, title, start, end, list(attendees), description)
-
-    def _save(self, cal: Calendar) -> None:
-        tmp = NamedTemporaryFile(dir=self.path.parent, delete=False)
-        temp_path = Path(tmp.name)
-        try:
-            with tmp:
-                tmp.write(cal.to_ical())
-            temp_path.replace(self.path)
-        finally:
-            temp_path.unlink(missing_ok=True)
+        return outcome

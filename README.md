@@ -305,6 +305,10 @@ Plan:
 
 ---
 
+## Retrying writes
+
+Ticket creation, chat queueing, and calendar event creation accept an optional `operation_id` containing 32 lowercase hexadecimal characters. The agent supplies one when it calls these tools. Keep the same ID and arguments when retrying a write after a timeout. Use the same server's `get_operation_status` tool with the ID and original tool name to check whether the write was recorded. A missing record means the write has yet to be observed.
+
 ## Observability
 
 Every tool call is written to `data/logs/` with:

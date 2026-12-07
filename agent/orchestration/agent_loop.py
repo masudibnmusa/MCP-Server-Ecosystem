@@ -7,6 +7,7 @@ A step that reports failure triggers a re-plan (up to cfg.max_replans).
 import json
 import re
 import time
+from uuid import uuid4
 
 from agent.config import AgentConfig
 from agent.llm.llm_client import LLMClient
@@ -140,6 +141,13 @@ class AgentLoop:
             msg = f"Unknown or not-permitted tool '{block.name}'. Use only the tools you were given."
             return _tool_result(block.id, msg, True)
 
+        operation_id = None
+        if info.trusted and not info.read_only and "operation_id" in info.input_schema.get("properties", {}):
+            operation_id = args.get("operation_id")
+            if operation_id is None:
+                operation_id = uuid4().hex
+                args = {**args, "operation_id": operation_id}
+
         print(f"  → {info.namespaced} {json.dumps(args, default=str)[:120]}")
 
         approval = "auto"
@@ -170,7 +178,15 @@ class AgentLoop:
             is_error=result.is_error, latency_ms=latency_ms, approval=approval,
             flagged=guarded.flagged or None,
         )
-        return _tool_result(block.id, guarded.text, result.is_error)
+        output = guarded.text
+        if isinstance(operation_id, str) and re.fullmatch(r"[0-9a-f]{32}", operation_id):
+            output += f"\nOperation ID: {operation_id}"
+            if result.is_error:
+                output += (
+                    f". Check {info.server}__get_operation_status with tool={info.name} and this ID. "
+                    "If retrying the same write, keep the same ID and arguments."
+                )
+        return _tool_result(block.id, output, result.is_error)
 
     @staticmethod
     def _show_plan(label: str, plan: Plan) -> None:

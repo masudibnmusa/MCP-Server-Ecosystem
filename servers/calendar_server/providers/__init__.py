@@ -45,7 +45,10 @@ class CalendarProvider(Protocol):
         end: datetime,
         attendees: list[str],
         description: str,
+        operation_id: str | None = None,
     ) -> Event: ...
+
+    def find_operation(self, operation_id: str) -> str | None: ...
 
 
 def get_provider() -> CalendarProvider:
