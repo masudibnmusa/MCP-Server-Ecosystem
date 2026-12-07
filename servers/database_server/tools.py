@@ -1,4 +1,5 @@
 import sqlite3
+from base64 import b64encode
 from contextlib import closing
 
 from mcp.server.fastmcp import FastMCP
@@ -32,6 +33,7 @@ def register(mcp: FastMCP) -> None:
 
         Only SELECT (including WITH/CTE and UNION) is allowed. Results are capped at a
         maximum number of rows (see `truncated` in the response), and queries have a time limit.
+        BLOB values are returned as {"base64": "..."} objects.
         Use list_tables and describe_table first to check names. Aggregate (SUM, COUNT, GROUP BY)
         instead of fetching raw rows when you can.
         """
@@ -56,7 +58,13 @@ def register(mcp: FastMCP) -> None:
         rows = rows[: config.MAX_ROWS]
         return {
             "columns": columns,
-            "rows": [list(r) for r in rows],
+            "rows": [
+                [
+                    {"base64": b64encode(value).decode("ascii")} if isinstance(value, bytes) else value
+                    for value in row
+                ]
+                for row in rows
+            ],
             "row_count": len(rows),
             "truncated": truncated,
         }

@@ -40,7 +40,7 @@ The agent plans across servers: query the database, find free calendar slots, cr
 - **Defense in depth for SQL**: read-only connection, `sqlglot` AST validation, row limits, timeouts
 - **Prompt-injection hygiene**: tool results are treated as untrusted data
 - **Graceful degradation**: health checks, reconnects with backoff, and fallback behavior when a server is down
-- **Full call tracing**: every tool call logged with server, arguments, result, and latency
+- **Call tracing**: tool calls logged with server, status, timing, and approval decision
 - **Declarative registry**: add or remove servers via `registry/servers.json`, no code changes
 
 ---
@@ -85,134 +85,20 @@ flowchart TD
 ## Project Structure
 
 ```
-mcp-ecosystem/
-│
+MCP-Server-Ecosystem/
+├── agent/                 # CLI, MCP client, planning, approvals, and traces
+├── data/                  # Demo seeder and generated data files
+├── registry/              # Server definitions, schema, and loader
+├── security/              # Registry permissions, credentials, and result handling
 ├── servers/
-│   ├── database_server/
-│   │   ├── __init__.py
-│   │   ├── server.py                  # Entry point; supports stdio AND streamable HTTP
-│   │   ├── tools.py                   # run_query (read-only), describe_table, list_tables
-│   │   ├── write_tools.py             # insert_record, annotated destructive
-│   │   ├── resources.py               # Schema as a resource, sample rows
-│   │   ├── prompts.py                 # "Analyze table X" prompt template
-│   │   ├── query_guard.py             # sqlglot AST validation, row limits, timeouts
-│   │   ├── connection.py              # Opens SQLite with ?mode=ro; separate RW connection
-│   │   └── config.py
-│   │
-│   ├── calendar_server/
-│   │   ├── __init__.py
-│   │   ├── server.py
-│   │   ├── tools.py                   # list_events, find_free_slots, create_event (annotated)
-│   │   ├── resources.py               # Working hours, calendar list
-│   │   ├── prompts.py                 # "Schedule review meeting" template
-│   │   ├── providers/
-│   │   │   ├── __init__.py
-│   │   │   ├── ics_provider.py        # Start here: local ICS file, no OAuth
-│   │   │   └── google_provider.py     # Later: real OAuth calendar
-│   │   ├── auth.py                    # OAuth flow and token storage (google_provider)
-│   │   └── config.py
-│   │
-│   ├── internal_tools_server/
-│   │   ├── __init__.py
-│   │   ├── server.py
-│   │   ├── tools.py                   # create_ticket, search_wiki, post_to_chat (annotated)
-│   │   ├── resources.py               # Ticket templates, team list
-│   │   └── config.py
-│   │
-│   ├── transport/
-│   │   ├── __init__.py
-│   │   ├── stdio_runner.py
-│   │   ├── http_runner.py             # Streamable HTTP app, session handling
-│   │   └── http_auth.py               # Bearer token / OAuth validation for remote servers
-│   │
-│   └── shared/
-│       ├── __init__.py
-│       ├── schemas.py                 # Common input/output models
-│       ├── errors.py                  # Consistent, LLM-readable error messages
-│       └── annotations.py             # Servers DECLARE readOnlyHint / destructiveHint /
-│                                      #   idempotentHint; the agent ENFORCES approval
-│
-├── agent/
-│   ├── __init__.py
-│   ├── main.py                        # CLI/chat entry point
-│   ├── config.py                      # Which servers to connect to
-│   │
-│   ├── mcp_client/
-│   │   ├── __init__.py
-│   │   ├── connection_manager.py      # Start/connect/reconnect with backoff
-│   │   ├── health.py                  # Heartbeat, timeouts, mark server up/down
-│   │   ├── capability_loader.py       # List tools/resources/prompts from each server
-│   │   ├── tool_router.py             # Namespaced name -> owning server; handles server-down
-│   │   └── namespace.py               # Splits on FIRST separator only; validates tool names
-│   │
-│   ├── orchestration/
-│   │   ├── __init__.py
-│   │   ├── agent_loop.py              # LLM tool-use loop across all servers
-│   │   ├── planner.py                 # Cross-server plan, step-by-step execution, re-plan on failure
-│   │   ├── tool_selector.py           # Filter tools per task to keep context small
-│   │   ├── approval_gate.py           # Reads server annotations; pauses on write/destructive
-│   │   └── degradation.py             # What to do when a server is down (skip, retry, tell user)
-│   │
-│   ├── llm/
-│   │   ├── __init__.py
-│   │   ├── llm_client.py              # Claude API with native tool use
-│   │   └── prompts.py
-│   │
-│   └── observability/
-│       ├── __init__.py
-│       ├── call_logger.py             # Every tool call: server, args, result, latency
-│       └── trace_viewer.py
-│
-├── registry/
-│   ├── servers.json                   # Declarative: name, transport, command/URL, permissions
-│   ├── servers.schema.json            # Validates the registry file
-│   └── registry_loader.py
-│
-├── security/
-│   ├── __init__.py
-│   ├── permissions.py                 # Per-server, per-tool allow/deny rules
-│   ├── secrets_manager.py             # Load credentials from env/vault, never hardcode
-│   └── injection_guard.py             # Treat tool results as untrusted data
-│
-├── data/
-│   ├── sample_db/                     # SQLite demo database
-│   ├── sample_calendar.ics            # Mock calendar for the ICS provider
-│   └── logs/
-│
-├── tests/
-│   ├── fixtures/
-│   │   └── mock_mcp_server.py         # Fake server for agent tests (incl. crash/hang modes)
-│   ├── servers/
-│   │   ├── test_database_tools.py
-│   │   ├── test_query_guard.py        # Bypass attempts: comments, multi-statement, CTEs
-│   │   ├── test_readonly_connection.py # Writes fail even if guard is bypassed
-│   │   └── test_annotations.py
-│   ├── agent/
-│   │   ├── test_namespace.py          # Edge cases: underscores, empty names, collisions
-│   │   ├── test_tool_router.py
-│   │   ├── test_approval_gate.py
-│   │   ├── test_planner.py
-│   │   ├── test_degradation.py        # Server crashes mid-call, timeouts
-│   │   └── test_agent_integration.py
-│   └── security/
-│       ├── test_injection_guard.py
-│       └── test_permissions.py
-│
-├── docs/
-│   ├── server_catalog.md              # What each server exposes
-│   ├── threat_model.md                # Malicious tool output, over-broad scopes, token leaks
-│   └── demo/                          # Recording/script + sample trace output
-│
-├── scripts/
-│   ├── run_inspector.sh               # Launch MCP Inspector against a single server
-│   └── run_demo.sh                    # Scripted end-to-end walkthrough
-│
-├── .env
+│   ├── calendar_server/   # Local iCalendar and Google Calendar providers
+│   ├── database_server/   # SQLite tools, schema resources, and query validation
+│   ├── internal_tools_server/  # Demo tickets, wiki search, and chat outbox
+│   ├── shared/            # Tool annotations, schemas, and errors
+│   └── transport/         # Stdio, streamable HTTP, and bearer authentication
+├── tests/                 # Regression tests
 ├── .env.example
-├── .gitignore
 ├── requirements.txt
-├── LICENSE
-├── README.md
 └── run.sh
 ```
 
@@ -244,7 +130,8 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Then edit `.env` (see [Configuration](#configuration)).
+Set `ANTHROPIC_API_KEY` and generate a private `HTTP_SERVER_TOKEN` before running the demo.
+Generate a token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
 ### Seed the demo data
 
@@ -252,7 +139,7 @@ Then edit `.env` (see [Configuration](#configuration)).
 python -m data.seed              # creates data/sample_db/demo.sqlite
 ```
 
-The calendar server uses `data/sample_calendar.ics` by default, so no OAuth setup is needed to get started.
+Seeding creates missing demo files and preserves existing data. The calendar server uses `data/sample_calendar.ics` by default, so no OAuth setup is needed to get started.
 
 ---
 
@@ -267,7 +154,7 @@ The calendar server uses `data/sample_calendar.ics` by default, so no OAuth setu
 | `DB_PATH` | SQLite database path | `data/sample_db/demo.sqlite` |
 | `CALENDAR_PROVIDER` | `ics` or `google` | `ics` |
 | `ICS_PATH` | Local calendar file | `data/sample_calendar.ics` |
-| `HTTP_SERVER_TOKEN` | Bearer token for remote servers | `change-me` |
+| `HTTP_SERVER_TOKEN` | Bearer token for remote servers | Generated private token |
 | `LOG_DIR` | Where call traces are written | `data/logs` |
 
 Never commit `.env`. Credentials are loaded through `security/secrets_manager.py`.
@@ -315,11 +202,9 @@ To add a capability, add an entry here and restart the agent. The registry is va
 
 ```bash
 ./run.sh
-# or
-python -m agent.main
 ```
 
-The agent starts the stdio servers itself and connects to any HTTP servers listed in the registry.
+The launcher seeds missing demo files and starts the internal tools HTTP server. The agent starts the stdio servers and connects to the HTTP endpoints in the registry. To manage the HTTP server separately, start it as shown below, then run `python -m agent.main`.
 
 ### Start the HTTP server (if used)
 
@@ -327,16 +212,16 @@ The agent starts the stdio servers itself and connects to any HTTP servers liste
 python -m servers.transport.http_runner --server internal_tools --port 8080
 ```
 
-### Run the scripted demo
+### Run a one-shot demo
 
 ```bash
-./scripts/run_demo.sh
+./run.sh "Find my top 3 customers by revenue, book a review meeting with each, and create a follow-up ticket."
 ```
 
 ### Example session
 
 ```
-> Find my top 3 customers by revenue and book a review meeting with each
+> Find my top 3 customers by revenue, book a review meeting with each, and create a follow-up ticket
 
 Plan:
   1. Query top 3 customers by revenue          (database)
@@ -353,8 +238,6 @@ Plan:
 ---
 
 ## Server Catalog
-
-Full details live in [`docs/server_catalog.md`](docs/server_catalog.md). Summary:
 
 ### Database server
 
@@ -414,11 +297,9 @@ Full details live in [`docs/server_catalog.md`](docs/server_catalog.md). Summary
 | **Write isolation** | `insert_record` lives in `write_tools.py` with a separate read-write connection and a destructive annotation |
 | **Single source of truth for approvals** | Servers declare `readOnlyHint` / `destructiveHint` / `idempotentHint`; only `approval_gate.py` enforces |
 | **Permissions** | Per-server, per-tool allow/deny rules in `security/permissions.py` |
-| **Secrets** | Loaded from environment or a vault; never hardcoded or logged |
+| **Secrets** | Loaded from the environment or local `.env` |
 | **Prompt injection** | Tool results are treated as untrusted data and never as instructions |
-| **Remote servers** | Bearer-token or OAuth validation in `servers/transport/http_auth.py` |
-
-See [`docs/threat_model.md`](docs/threat_model.md) for malicious tool output, over-broad scopes, and token-leak scenarios.
+| **Remote servers** | Bearer-token validation in `servers/transport/http_auth.py` |
 
 > Treat annotations from servers you don't control as hints, not guarantees. Only trust them for servers you operate.
 
@@ -430,10 +311,11 @@ Every tool call is written to `data/logs/` with:
 
 - Timestamp
 - Namespaced tool name and owning server
-- Arguments
-- Result (truncated) or error
+- Success or error status
 - Latency
 - Approval decision (auto, approved, denied)
+
+Trace files contain execution metadata. Tool arguments, result bodies, and plan text stay out of traces.
 
 View a trace:
 
@@ -446,15 +328,10 @@ python -m agent.observability.trace_viewer data/logs/<session>.jsonl
 ## Testing
 
 ```bash
-pytest
+python -m pytest
 ```
 
-| Area | What's covered |
-|---|---|
-| `tests/servers/` | Database tools, `query_guard` (including bypass attempts via comments, multi-statement input, and CTEs), read-only connection, annotations |
-| `tests/agent/` | Namespacing edge cases, tool router, approval gate, planner, degradation (crash and timeout), end-to-end integration |
-| `tests/security/` | Injection guard, permissions |
-| `tests/fixtures/` | `mock_mcp_server.py`, a fake server with crash and hang modes |
+The regression tests cover approval display, tool metadata changes, CLI errors, private traces, HTTP token validation, calendar availability and concurrent ICS writes, SQLite discovery and binary output, and repeatable demo seeding. They use temporary files and mocked external services.
 
 ---
 
@@ -463,8 +340,6 @@ pytest
 Test any server in isolation, without the agent:
 
 ```bash
-./scripts/run_inspector.sh database
-# equivalent to:
 npx @modelcontextprotocol/inspector python -m servers.database_server.server
 ```
 
@@ -487,10 +362,10 @@ npx @modelcontextprotocol/inspector python -m servers.database_server.server
 
 1. Fork the repo and create a feature branch
 2. Add or update tests
-3. Run `pytest`
+3. Run `python -m pytest`
 4. Open a pull request describing the change
 
-To add a new server: create it under `servers/`, annotate every tool, document it in `docs/server_catalog.md`, and add it to `registry/servers.json`.
+To add a new server: create it under `servers/`, annotate every tool, document it in the Server Catalog above, and add it to `registry/servers.json`.
 
 ---
 

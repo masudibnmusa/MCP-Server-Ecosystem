@@ -83,6 +83,12 @@ class ToolRouter:
         if conn is None or conn.state != "up" or conn.session is None:
             raise ServerUnavailable(info.server, (conn.last_error or "") if conn else "")
 
+        current = conn.capabilities.tool(info.name) if conn.capabilities else None
+        if current != info:
+            raise ToolPermissionError(
+                f"Tool {info.namespaced} changed since it was selected. Start a new request to use it."
+            )
+
         timeout = conn.spec.call_timeout_s or self.cfg.call_timeout_s
         try:
             res = await asyncio.wait_for(conn.session.call_tool(info.name, arguments), timeout)

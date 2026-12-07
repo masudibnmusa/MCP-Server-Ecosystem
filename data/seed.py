@@ -4,8 +4,11 @@ Run from the repo root:  python -m data.seed
 """
 import random
 import sqlite3
+from collections.abc import Callable
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from icalendar import Calendar, Event
 
@@ -28,49 +31,58 @@ CUSTOMERS = [
 SCALE = {"Enterprise": 50_000, "Mid-market": 15_000, "SMB": 3_000}
 
 
-def seed_db() -> None:
-    DB.parent.mkdir(parents=True, exist_ok=True)
-    if DB.exists():
-        DB.unlink()
-    con = sqlite3.connect(DB)
-    con.executescript(
-        """
-        CREATE TABLE customers (
-            id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL,
-            segment TEXT,
-            country TEXT,
-            contact_email TEXT
-        );
-        CREATE TABLE orders (
-            id INTEGER PRIMARY KEY,
-            customer_id INTEGER NOT NULL REFERENCES customers(id),
-            amount REAL NOT NULL,
-            ordered_at TEXT NOT NULL
-        );
-        """
-    )
-    rnd = random.Random(42)
-    now = datetime.now(timezone.utc)
-    for name, segment, country in CUSTOMERS:
-        slug = name.lower().replace(" ", "")
-        cur = con.execute(
-            "INSERT INTO customers (name, segment, country, contact_email) VALUES (?,?,?,?)",
-            (name, segment, country, f"contact@{slug}.example"),
+def _seed(path: Path, write_seed: Callable[[Path], None]) -> None:
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        write_seed(staged)
+        # Publish the complete file without replacing a seed created by another process.
+        try:
+            path.hardlink_to(staged)
+        except FileExistsError:
+            return
+    print(f"Created {path}")
+
+
+def _write_db(path: Path) -> None:
+    with closing(sqlite3.connect(path)) as con, con:
+        con.executescript(
+            """
+            CREATE TABLE customers (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                segment TEXT,
+                country TEXT,
+                contact_email TEXT
+            );
+            CREATE TABLE orders (
+                id INTEGER PRIMARY KEY,
+                customer_id INTEGER NOT NULL REFERENCES customers(id),
+                amount REAL NOT NULL,
+                ordered_at TEXT NOT NULL
+            );
+            """
         )
-        for _ in range(rnd.randint(3, 8)):
-            amount = round(rnd.uniform(0.2, 1.0) * SCALE[segment], 2)
-            when = (now - timedelta(days=rnd.randint(1, 365))).date().isoformat()
-            con.execute(
-                "INSERT INTO orders (customer_id, amount, ordered_at) VALUES (?,?,?)",
-                (cur.lastrowid, amount, when),
+        rnd = random.Random(42)
+        now = datetime.now(timezone.utc)
+        for name, segment, country in CUSTOMERS:
+            slug = name.lower().replace(" ", "")
+            cur = con.execute(
+                "INSERT INTO customers (name, segment, country, contact_email) VALUES (?,?,?,?)",
+                (name, segment, country, f"contact@{slug}.example"),
             )
-    con.commit()
-    con.close()
-    print(f"Created {DB}")
+            for _ in range(rnd.randint(3, 8)):
+                amount = round(rnd.uniform(0.2, 1.0) * SCALE[segment], 2)
+                when = (now - timedelta(days=rnd.randint(1, 365))).date().isoformat()
+                con.execute(
+                    "INSERT INTO orders (customer_id, amount, ordered_at) VALUES (?,?,?)",
+                    (cur.lastrowid, amount, when),
+                )
 
 
-def seed_calendar() -> None:
+def _write_calendar(path: Path) -> None:
     cal = Calendar()
     cal.add("prodid", "-//mcp-ecosystem demo//EN")
     cal.add("version", "2.0")
@@ -95,10 +107,13 @@ def seed_calendar() -> None:
         if day.weekday() == 2:
             add(day, 11, 0, 12, 0, "1:1 with manager")
 
-    ICS.write_bytes(cal.to_ical())
-    print(f"Created {ICS}")
+    path.write_bytes(cal.to_ical())
+
+
+def seed_demo() -> None:
+    _seed(DB, _write_db)
+    _seed(ICS, _write_calendar)
 
 
 if __name__ == "__main__":
-    seed_db()
-    seed_calendar()
+    seed_demo()

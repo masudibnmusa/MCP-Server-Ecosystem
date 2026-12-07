@@ -7,7 +7,7 @@ import importlib
 
 import uvicorn
 
-from .http_auth import BearerAuthMiddleware
+from .http_auth import BearerAuthMiddleware, require_server_token
 
 SERVERS = {
     "database": "servers.database_server.server",
@@ -17,8 +17,9 @@ SERVERS = {
 
 
 def run_http(mcp, host: str = "127.0.0.1", port: int = 8000) -> None:
+    token = require_server_token()
     app = mcp.streamable_http_app()  # MCP endpoint is served at /mcp
-    app.add_middleware(BearerAuthMiddleware)
+    app.add_middleware(BearerAuthMiddleware, token=token)
     uvicorn.run(app, host=host, port=port, log_level="info")
 
 
